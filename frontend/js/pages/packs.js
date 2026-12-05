@@ -4,8 +4,23 @@
   const title = "出厂封袋";
   async function refresh() {
     const rows = await CF.get(api);
-    CF.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
+    const items = (rows.items || []).map((r) => {
+      if (r.moisture_block === "overlimit") {
+        r.status = r.status + " ｜ 拒因：" + (r.reject_reason || "含水超标禁签");
+      }
+      return r;
+    });
+    CF.renderTable(document.getElementById("data-table"), items, ["id", "status", "moisture_block", "reject_reason", "note"]);
     const sum = await CF.get(api + "/summary");
+    const bundle = await CF.get("/api/gate/snapshot?ref=packs-lamp");
+    const gate = bundle.readiness || {};
+    const lamp = document.getElementById("seal-lamp");
+    if (lamp) {
+      const over = gate.overlimit_batches || [];
+      lamp.innerHTML =
+        '<span class="chip ok">可签批：' + JSON.stringify(gate.compliant_batches || []) + "</span> " +
+        '<span class="chip ' + (over.length ? "warn" : "ok") + '">超标剔出：' + JSON.stringify(over) + "</span>";
+    }
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
   }
   function bind() {

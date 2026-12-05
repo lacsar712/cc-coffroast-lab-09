@@ -4,7 +4,15 @@
   const title = "含水复测";
   async function refresh() {
     const rows = await CF.get(api);
-    CF.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
+    const items = (rows.items || []).map((r) => {
+      if (r.moisture_flag === "overlimit") {
+        r.moisture_flag = "超标·禁签封袋";
+      } else if (r.moisture_flag === "ok") {
+        r.moisture_flag = "合规";
+      }
+      return r;
+    });
+    CF.renderTable(document.getElementById("data-table"), items, ["id", "status", "pct", "pct_limit", "moisture_flag", "reject_reason", "note"]);
     const sum = await CF.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
   }

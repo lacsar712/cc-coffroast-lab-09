@@ -1,16 +1,73 @@
 # -*- coding: utf-8 -*-
-"""咖啡烘焙曲线台 · 含水复测（渥堆/F0/扣留匣/放行证/轧染/切向/波美 禁同骨）。"""
+"""咖啡烘焙曲线台 · 含水复测（渥堆/F0/扣留匣/放行证/轧染/切向/波美 禁同骨）。
+
+CR-印尼-10 门闩：熟豆含水复测以每批最新一条为准，pct 超过限值即判超标，
+超标批剔出“含水合规集合”，下游出厂封袋签发口只读合规集合。
+"""
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from db import audit, connect, now_iso
+
+# 熟豆出厂含水限值（%）。焙房票夹默认 12.0，可由 COFFROAST_MOISTURE_LIMIT 压档。
+MOISTURE_LIMIT_PCT = float(os.environ.get("COFFROAST_MOISTURE_LIMIT") or "12.0")
+
+
+def is_overlimit(pct: Any) -> bool:
+    try:
+        return float(pct) > MOISTURE_LIMIT_PCT
+    except (TypeError, ValueError):
+        return False
+
+
+def _latest_by_batch(conn) -> dict[str, dict[str, Any]]:
+    """每批只认最新一条复测（id 最大者），旧读数不参与合规判定。"""
+    rows = conn.execute(
+        "SELECT m.* FROM moisture_recheck m "
+        "JOIN (SELECT batch_no, MAX(id) AS max_id FROM moisture_recheck GROUP BY batch_no) g "
+        "ON m.batch_no = g.batch_no AND m.id = g.max_id"
+    ).fetchall()
+    return {r["batch_no"]: dict(r) for r in rows}
+
+
+def latest_moisture_map() -> dict[str, dict[str, Any]]:
+    with connect() as conn:
+        return _latest_by_batch(conn)
+
+
+def overlimit_batches() -> list[str]:
+    """超标纹：最新复测 pct 超限值的批次（封袋灯不得刷绿）。"""
+    with connect() as conn:
+        latest = _latest_by_batch(conn)
+    return sorted(b for b, r in latest.items() if is_overlimit(r.get("pct")))
+
+
+def compliant_batches() -> list[str]:
+    """含水合规集合：最新复测 pct 不超限值的批次，封袋签发页只读此集合。"""
+    with connect() as conn:
+        latest = _latest_by_batch(conn)
+    return sorted(b for b, r in latest.items() if not is_overlimit(r.get("pct")))
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM moisture_recheck ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+        latest = _latest_by_batch(conn)
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        over = is_overlimit(d.get("pct"))
+        d["pct_limit"] = MOISTURE_LIMIT_PCT
+        d["moisture_flag"] = "overlimit" if over else "ok"
+        d["is_latest"] = int(latest.get(d["batch_no"], {}).get("id") == d["id"])
+        if over:
+            d["reject_reason"] = (
+                f"含水复测超标（pct={d['pct']}% > 限值{MOISTURE_LIMIT_PCT}%），禁止签发封袋"
+            )
+        items.append(d)
+    return items
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
@@ -88,7 +145,15 @@ def summarize() -> dict[str, Any]:
     for r in rows:
         st = str(r.get("status") or "未知")
         by[st] = by.get(st, 0) + 1
-    return {"title": "含水复测", "total": len(rows), "by_status": by}
+    overlimit = overlimit_batches()
+    return {
+        "title": "含水复测",
+        "total": len(rows),
+        "by_status": by,
+        "pct_limit": MOISTURE_LIMIT_PCT,
+        "overlimit_count": len(overlimit),
+        "overlimit_batches": overlimit,
+    }
 
 
 def page_bundle() -> dict[str, Any]:

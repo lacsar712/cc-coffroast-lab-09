@@ -115,8 +115,14 @@ def now_iso() -> str:
 
 
 def connect() -> sqlite3.Connection:
-    DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    # 调用时解析：测试夹具可能在模块导入后才设置 COFFROAST_DATA，
+    # 也可能直接 monkeypatch 模块全局量，两种方式都要生效。
+    data_dir = Path(os.environ.get("COFFROAST_DATA") or DATA)
+    db_path = data_dir / "coffroast.sqlite3"
+    if "COFFROAST_DATA" not in os.environ:
+        db_path = DB_PATH
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
 
